@@ -413,6 +413,8 @@ If this is `true`, Sanitize will remove the contents of any non-allowlisted elem
 
 If this is an Array or Set of element names, then only the contents of the specified elements (when filtered) will be removed, and the contents of all other filtered elements will be left behind.
 
+Removed contents are discarded before they're traversed, so transformers won't be called for them.
+
 The default value can be seen in the [default config](lib/sanitize/config/default.rb).
 
 #### :transformers (Array or callable)
@@ -497,6 +499,8 @@ Sanitize.fragment(html, transformers: transformer)
 ```
 
 Transformers have a tremendous amount of power, including the power to completely bypass Sanitize's built-in filtering. Be careful! Your safety is in your own hands.
+
+Be especially careful with transformers that add nodes. If a transformer adds something that Sanitize then removes, such as an element that isn't allowed by the config or isn't allowed where it was added (like an `<a>` element inside a `<style>`, `<textarea>`, `<title>`, or `<option>` element), Sanitize may keep whatever was inside it and call the transformer again for those nodes. If the transformer adds the same thing again, Sanitize will be stuck in an infinite loop. Since the input determines where content appears, an attacker may be able to trigger this deliberately. Sanitize can't protect against this, so make sure your transformers only add things that will be allowed where they're added. For example, a transformer that turns URLs into links should check that `env[:config][:elements]` includes `a`, and should skip text inside elements that can't contain links.
 
 ### Example: Transformer to allow image URLs by domain
 

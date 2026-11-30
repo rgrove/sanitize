@@ -2,6 +2,12 @@
 
 All notable changes to Sanitize are documented in this file. The format (since version 7.0.0) is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- Fixed a regression in 7.0.2 that could cause an infinite loop when a transformer added elements inside a removed `<style>`, `<script>`, or similar element. When Sanitize removes an element along with its contents, it now discards the contents immediately, so transformers are no longer called for them. [#255](https://github.com/rgrove/sanitize/issues/255)
+
 ## 7.0.2 (2026-11-02)
 
 ### Security

@@ -6,6 +6,20 @@ describe "Transformers" do
   make_my_diffs_pretty!
   parallelize_me!
 
+  # Like `Sanitize.fragment`, but fails the test instead of hanging if Sanitize
+  # gets stuck in an infinite loop. Sanitize calls transformers for every node
+  # it visits, so a loop calls them far more times than a small input needs.
+  def fragment_without_hanging(html, config)
+    calls = 0
+
+    count_calls = lambda do |env|
+      calls += 1
+      flunk "Sanitize is probably stuck in an infinite loop" if calls > 1_000
+    end
+
+    Sanitize.fragment(html, config.merge(transformers: [count_calls, *config[:transformers]]))
+  end
+
   it "should receive a complete env Hash as input" do
     Sanitize.fragment("<SPAN>foo</SPAN>",
       foo: :bar,
@@ -30,8 +44,75 @@ describe "Transformers" do
       transformers: proc { |env| nodes << env[:node_name] })
 
     _(nodes).must_equal %w[
-      #document-fragment div text text text comment script text
+      #document-fragment div text text text comment script
     ]
+  end
+
+  it "should not traverse the contents of an element whose contents are removed" do
+    nodes = []
+
+    Sanitize.fragment("<b><i>foo</i></b><span>bar</span>",
+      elements: %w[span],
+      remove_contents: %w[b],
+      transformers: proc { |env| nodes << env[:node_name] })
+
+    _(nodes).must_equal %w[#document-fragment b span text]
+  end
+
+  it "should sanitize the contents of a node that was removed by a transformer" do
+    removed = []
+
+    Sanitize.fragment("<p>body</p><aside><b>note</b><img src=x onerror=alert(1)></aside>",
+      elements: %w[aside b p],
+      transformers: proc { |env|
+        if env[:node_name] == "aside"
+          removed << env[:node]
+          env[:node].unlink
+        end
+      })
+
+    _(removed.map(&:to_html)).must_equal ["<aside><b>note</b></aside>"]
+  end
+
+  # https://github.com/rgrove/sanitize/issues/255
+  it "should not loop forever when a transformer adds an element to text in a removed text content element" do
+    linkify = lambda do |env|
+      node = env[:node]
+      return unless node.text?
+      return if node.ancestors.any? { |a| a.name == "a" }
+
+      url = node.text[%r{https?://\S+}]
+      return unless url
+
+      before, after = node.text.split(url, 2)
+      link = Nokogiri::XML::Node.new("a", node.document)
+      link["href"] = url
+      link.content = url
+      node.content = before
+      node.add_next_sibling(link)
+      link.add_next_sibling(Nokogiri::XML::Text.new(after.to_s, node.document))
+    end
+
+    config = {
+      elements: %w[a],
+      attributes: {"a" => ["href"]},
+      remove_contents: %w[script style textarea],
+      transformers: linkify
+    }
+
+    _(fragment_without_hanging("<style>https://example.com</style>", config)).must_equal ""
+    _(fragment_without_hanging("<script>https://example.com</script>", config)).must_equal ""
+    _(fragment_without_hanging("<textarea>https://example.com</textarea>", config)).must_equal ""
+
+    _(fragment_without_hanging("<p>https://example.com</p>", config))
+      .must_equal ' <a href="https://example.com">https://example.com</a> '
+
+    # Allowlisted elements that Sanitize removes anyway: `<noscript>` is always
+    # removed, and `<style>` is removed when its sanitized CSS is empty.
+    config = config.merge(elements: %w[a noscript style], remove_contents: false)
+
+    _(fragment_without_hanging("<noscript>https://example.com</noscript>", config)).must_equal ""
+    _(fragment_without_hanging("<style>https://example.com</style>", config)).must_equal ""
   end
 
   it "should perform top-down traversal" do
@@ -223,6 +304,77 @@ describe "Transformers" do
 
       _(Sanitize.fragment(input, elements: ["strong"], transformers: b_to_strong_tag_transformer))
         .must_equal "<strong>text</strong>"
+    end
+  end
+
+  # https://github.com/rgrove/sanitize/issues/255
+  describe "Linkify transformer" do
+    # Elements that can contain links. Since Sanitize sanitizes a text node's
+    # ancestors before the text node itself, a text node's parent is final by
+    # the time the transformer sees it.
+    linkable_parents = Set["#document-fragment", "b", "p"]
+
+    # If this transformer added a link that Sanitize then removed, the link's
+    # text would be left behind and linked again, forever. So it only adds
+    # links when they're allowed where they're added.
+    linkify_transformer = lambda do |env|
+      node = env[:node]
+      return unless node.text?
+      return unless env[:config][:elements].include?("a")
+      return unless linkable_parents.include?(node.parent&.name)
+      return if node.ancestors.any? { |a| a.name == "a" }
+
+      url = node.text[%r{https?://\S+}]
+      return unless url
+
+      before, after = node.text.split(url, 2)
+      link = Nokogiri::XML::Node.new("a", node.document)
+      link["href"] = url
+      link.content = url
+      node.content = before
+      node.add_next_sibling(link)
+      link.add_next_sibling(Nokogiri::XML::Text.new(after.to_s, node.document))
+    end
+
+    config = {
+      elements: %w[a b p],
+      attributes: {"a" => ["href"]},
+      transformers: linkify_transformer
+    }
+
+    it "should turn URLs into links" do
+      _(fragment_without_hanging("see https://example.com/ and <b>http://example.net/</b>", config))
+        .must_equal 'see <a href="https://example.com/">https://example.com/</a> and <b><a href="http://example.net/">http://example.net/</a></b>'
+
+      _(fragment_without_hanging("<p>https://example.com/ https://example.net/</p>", config))
+        .must_equal '<p><a href="https://example.com/">https://example.com/</a> <a href="https://example.net/">https://example.net/</a></p>'
+
+      # The `<span>` is removed before its text is linked.
+      _(fragment_without_hanging("<span>https://example.com/</span>", config))
+        .must_equal '<a href="https://example.com/">https://example.com/</a>'
+    end
+
+    it "should not link URLs that are already inside links" do
+      input = '<a href="https://example.com/"><b>https://example.com/</b></a>'
+      _(fragment_without_hanging(input, config)).must_equal input
+    end
+
+    it "should not link URLs where links aren't allowed" do
+      relaxed_config = Sanitize::Config.merge(Sanitize::Config::RELAXED,
+        elements: Sanitize::Config::RELAXED[:elements] + %w[option select textarea],
+        transformers: linkify_transformer)
+
+      [
+        "<select><option>https://example.com/</option></select>",
+        "<style>a{background:url(https://example.com/x.png)}</style>",
+        "<textarea>https://example.com/</textarea>",
+        "<title>https://example.com/</title>"
+      ].each do |input|
+        _(fragment_without_hanging(input, relaxed_config)).must_equal input
+      end
+
+      _(fragment_without_hanging("<p>https://example.com/</p>", config.merge(elements: %w[b p])))
+        .must_equal "<p>https://example.com/</p>"
     end
   end
 end

@@ -48,11 +48,15 @@ class Sanitize
 
           css = @scss.stylesheet(node.content)
 
+          # The original contents are removed even if the element is removed so
+          # that they won't be traversed, since they'll never be part of the
+          # output.
+          node.children.unlink
+
           if css.strip.empty?
             node.unlink
           else
             css.gsub!("</", '<\/')
-            node.children.unlink
             node << Nokogiri::XML::Text.new(css, node.document)
           end
         end

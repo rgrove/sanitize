@@ -134,7 +134,12 @@ class Sanitize
           end
 
           unless node.children.empty?
-            unless @remove_all_contents || @remove_element_contents.include?(name)
+            if @remove_all_contents || @remove_element_contents.include?(name)
+              # Remove the contents now rather than leaving them in the removed
+              # element so that they won't be traversed, since they'll never be
+              # part of the output.
+              node.children.unlink
+            else
               node.add_previous_sibling(node.children)
             end
           end
@@ -263,7 +268,11 @@ class Sanitize
         # because Nokogiri can't fully replicate the parsing behavior of a
         # scripting-enabled browser. The safest thing to do is to simply remove
         # all `<noscript>` elements.
+        #
+        # The contents are removed first so that they won't be traversed, since
+        # they'll never be part of the output.
         when "noscript"
+          node.children.unlink
           node.unlink
         end
       end
