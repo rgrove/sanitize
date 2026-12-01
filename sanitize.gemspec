@@ -26,7 +26,7 @@ Gem::Specification.new do |s|
     "rubygems_mfa_required" => "true"
   }
 
-  s.add_dependency("crass", "~> 1.0.8")
+  s.add_dependency("crass", "~> 1.0.9")
   s.add_dependency("nokogiri", ">= 1.19.7")
 
   s.require_paths = ["lib"]
