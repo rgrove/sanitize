@@ -298,7 +298,7 @@ class Sanitize
           if child.key?(:name)
             name = child[:name].downcase
 
-            if name == "url"
+            if url_function?(name)
               return nil unless valid_url?(child)
             end
 
@@ -401,14 +401,38 @@ class Sanitize
       tree
     end
 
+    # Returns `true` if the given CSS function name is a substitution function
+    # whose value is determined by the browser at computed-value time. This
+    # includes calls to custom functions defined with `@function`, whose names
+    # begin with `--`.
+    def substitution_function?(name)
+      name.start_with?("--") || ["attr", "env", "if", "inherit", "var"].include?(name)
+    end
+
+    # Returns `true` if the given CSS function name is a URL function like
+    # `url()` or `src()`.
+    def url_function?(name)
+      ["src", "url"].include?(name)
+    end
+
+    # Returns `true` if the given URL string uses an allowlisted protocol, or is
+    # relative and relative URLs are allowlisted.
+    def url_protocol_allowed?(url)
+      if url =~ Sanitize::REGEX_PROTOCOL
+        @config[:protocols].include?($1.downcase)
+      else
+        @config[:protocols].include?(:relative)
+      end
+    end
+
     # Returns `true` if the given node (which may be of type `:url` or
     # `:function`, since the CSS syntax can produce both) uses an allowlisted
-    # protocol.
+    # protocol. A `:function` node may be either a `url()` or `src()` function.
     def valid_url?(node)
       type = node[:node]
 
       if type == :function
-        return false unless node.key?(:name) && node[:name].downcase == "url"
+        return false unless node.key?(:name) && url_function?(node[:name].downcase)
         return false unless Array === node[:value]
 
         # A URL function's `:value` should be an array containing no more than
@@ -442,34 +466,47 @@ class Sanitize
         return false
       end
 
-      if url =~ Sanitize::REGEX_PROTOCOL
-        @config[:protocols].include?($1.downcase)
-      else
-        @config[:protocols].include?(:relative)
-      end
+      url_protocol_allowed?(url)
     end
 
-    # Returns `true` if the given node is an image-related function and contains
-    # only strings that use an allowlisted protocol.
+    # Returns `true` if the given node is an image-related function in which
+    # every string at any depth (other than a MIME type in a `type()` function)
+    # uses an allowlisted protocol, and which contains no substitution functions
+    # (see {#substitution_function?}) at any depth.
+    #
+    # Substitution functions are rejected because their values aren't known
+    # until a browser computes them and could be URLs that use a disallowed
+    # protocol. For example, `image-set(var(--x) 1x)` would load an image from
+    # `http://example.com` if `--x` were set to `"http://example.com"`.
     def valid_image?(node)
       return false unless node[:node] == :function
       return false unless node.key?(:name) && image_function?(node[:name].downcase)
       return false unless Array === node[:value]
 
-      node[:value].each do |token|
+      stack = node[:value].map { |token| [token, nil] }
+
+      until stack.empty?
+        token, parent_function_name = stack.pop
         return false unless Hash === token
 
+        function_name = nil
+
         case token[:node]
+        when :function
+          function_name = token[:name].to_s.downcase
+          return false if substitution_function?(function_name)
+
         when :string
-          if token[:value] =~ Sanitize::REGEX_PROTOCOL
-            return false unless @config[:protocols].include?($1.downcase)
-          else
-            return false unless @config[:protocols].include?(:relative)
+          unless parent_function_name == "type"
+            return false unless url_protocol_allowed?(token[:value])
           end
-        else
-          next
         end
+
+        value = token[:value]
+        stack.concat(value.map { |child| [child, function_name] }) if Array === value
       end
+
+      true
     end
   end
 end

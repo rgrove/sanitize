@@ -38,7 +38,9 @@ describe "Sanitize::CSS" do
           "background: -webkit-image-set('https://example.com/https.jpg' type('image/jpeg'), 'https://example.com/https.avif' type('image/avif'))",
           "background: image('relative.jpg');",
           "background: image('https://example.com/https.jpg');",
-          "background: image(rtl 'https://example.com/https.jpg');"
+          "background: image(rtl 'https://example.com/https.jpg');",
+          "background: src('relative.jpg')",
+          "background: src('https://example.com/https.jpg')"
         ].each do |css|
           _(@default.properties(css)).must_equal ""
           _(@relaxed.properties(css)).must_equal css
@@ -54,11 +56,72 @@ describe "Sanitize::CSS" do
           "background: url('ja\\56 ascript:alert(0)')",
           "background: url('ja\\va\\script\\:alert(0)')",
           "background: url('javas\\\ncript:alert(0)')",
-          "background: url('java\\0script:foo')"
+          "background: url('java\\0script:foo')",
+          "background: src('javascript:foo')",
+          "background: SRC('javascript:foo')",
+          "background: s\\72 c('javascript:foo')",
+          "background: src(var(--x))",
+          "background: src('https://example.com/https.jpg' 'javascript:foo')"
         ].each do |css|
           _(@default.properties(css)).must_equal ""
           _(@relaxed.properties(css)).must_equal ""
           _(@custom.properties(css)).must_equal ""
+        end
+      end
+
+      it "should not allow substitution functions in image functions" do
+        [
+          "background: image-set(var(--x) 1x)",
+          "background: image-set(var(--x, 'javascript:foo') 1x)",
+          "background: image-set(VaR(--x, 'https://example.com/https.jpg') 1x)",
+          "background: image-set(v\\61r(--x) 1x)",
+          "background: image-set(attr(data-x) 1x)",
+          "background: image-set(env(foo, 'javascript:foo') 1x)",
+          "background: image-set(if(media(screen): 'javascript:foo') 1x)",
+          "background: image-set(inherit(--x) 1x)",
+          "background: image-set(--f() 1x)",
+          "background: image-set(\\2d-f() 1x)",
+          "background: image-set('https://example.com/https.jpg' type(var(--x)))",
+          "background: image-set(linear-gradient(var(--x), red) 1x)",
+          "background: image-set(image(var(--x)) 1x)",
+          "background: -webkit-image-set(var(--x) 1x)",
+          "background: image(var(--x))"
+        ].each do |css|
+          _(@default.properties(css)).must_equal ""
+          _(@relaxed.properties(css)).must_equal ""
+          _(@custom.properties(css)).must_equal ""
+        end
+      end
+
+      describe "when only absolute https URLs are allowed" do
+        before do
+          @https = Sanitize::CSS.new(
+            properties: %w[--x background-image],
+            protocols: %w[https]
+          )
+        end
+
+        it "should validate strings at any depth in image functions" do
+          [
+            "background-image: image-set('relative.jpg' 1x)",
+            "background-image: image-set('http://example.com/http.jpg' 1x)",
+            "background-image: image-set(var(--x, 'http://example.com/http.jpg') 1x)",
+            "background-image: image-set(foo('http://example.com/http.jpg') 1x)",
+            "background-image: image-set(('http://example.com/http.jpg') 1x)",
+            "background-image: image-set('https://example.com/https.jpg' type(('image/png')))"
+          ].each do |css|
+            _(@https.properties(css)).must_equal ""
+          end
+        end
+
+        it "should not validate MIME types in type() functions as URLs" do
+          css = "background-image: image-set('https://example.com/https.jpg' type('image/png'), 'https://example.com/https.avif' type('image/avif'))"
+          _(@https.properties(css)).must_equal css
+        end
+
+        it "should not allow an image function to use a custom property's value" do
+          _(@https.properties("--x: 'http://example.com/http.jpg'; background-image: image-set(var(--x) 1x)"))
+            .must_equal "--x: 'http://example.com/http.jpg'; "
         end
       end
 
