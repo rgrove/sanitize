@@ -92,4 +92,17 @@ describe "Sanitize::Transformers::CSS::CleanElement" do
       _(style.to_html).must_equal "<style>p { font-family: a <position:fixed }</style>"
     end
   end
+
+  # Nokogiri serializes an element without a parent without its namespace, so
+  # browsers would parse a detached MathML or SVG `<style>` element as an HTML
+  # `<style>` element and wouldn't unescape its text.
+  it "should serialize the CSS in a MathML or SVG <style> element without a parent without escaping it" do
+    ["math", "svg"].each do |root|
+      frag = Nokogiri::HTML5.fragment("<#{root}><style>p { font-family: a &lt;position:fixed }</style></#{root}>")
+      style = frag.at_css("style").unlink
+      @s.node!(style)
+
+      _(style.to_html).must_equal "<style>p { font-family: a <position:fixed }</style>"
+    end
+  end
 end

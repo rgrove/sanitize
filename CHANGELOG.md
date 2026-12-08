@@ -24,6 +24,12 @@ All notable changes to Sanitize are documented in this file. The format (since v
 
   - Elements in a namespace other than HTML, MathML, or SVG are now always removed.
 
+- An element without a parent (such as a detached element passed to `Sanitize#node!`) is now moved into the HTML namespace before it's sanitized, unless it's a `<math>` or `<svg>` element. If it isn't allowlisted, its contents are now removed if `:remove_contents` applies to it, if it's a raw text element like `<script>`, or if it's a `<math>` or `<svg>` element. A comment or processing instruction without a parent that would otherwise be removed is now emptied. (GHSA-v33q-c83g-g2f2)
+
+### Changed
+
+- When Sanitize removes a non-allowlisted element, or can't remove one because it has no parent, it now also removes the element's attributes. This is only observable if you keep a reference to the element.
+
 ### Fixed
 
 - Fixed a bug that could cause Sanitize to skip sanitizing the contents of a removed element, skip its remaining siblings, or get stuck in an infinite loop when a transformer moved nodes around the element before it was removed.

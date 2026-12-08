@@ -645,5 +645,13 @@ describe "Sanitize::Transformers::CleanElement" do
       Sanitize.node!(frag, elements: %w[div xmp], remove_contents: false)
       assert_equal "<div>xy</div>", frag.to_html
     end
+
+    it "keeps allowlisted MathML and SVG elements without a parent" do
+      path = Nokogiri::HTML5.fragment(%(<svg><path d="M0" onclick="alert(1)"></path></svg>)).at_css("path")
+      path.unlink
+
+      Sanitize.node!(path, elements: %w[path svg], attributes: {"path" => ["d"]})
+      assert_equal %(<path d="M0"></path>), path.to_html
+    end
   end
 end

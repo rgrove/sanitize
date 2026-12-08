@@ -284,6 +284,76 @@ describe "Sanitize" do
         end
       end
 
+      describe "when the given node is a non-allowlisted element without a parent" do
+        it "should keep the element but remove its attributes and sanitize its descendants" do
+          div = Nokogiri::HTML5.fragment(%[<div id="a" onclick="alert(1)"><b title="x">foo</b><script>alert(1)</script><div>bar</div></div>]).at_css("div")
+          div.unlink
+
+          Sanitize.new(Sanitize::Config.merge(Sanitize::Config::BASIC, attributes: {all: ["id"]})).node!(div)
+          _(div.to_html).must_equal "<div><b>foo</b> bar </div>"
+        end
+
+        it "should remove the element's contents if they'd be removed along with it" do
+          div = Nokogiri::HTML5::Document.new.create_element("div", "foo")
+
+          Sanitize.node!(div, remove_contents: ["div"])
+          _(div.to_html).must_equal "<div></div>"
+        end
+
+        it "should remove the element's contents if they'd be serialized without being escaped" do
+          doc = Nokogiri::HTML5::Document.new
+
+          %w[iframe noembed noframes noscript plaintext script style xmp].each do |name|
+            element = doc.create_element(name, "<img src=x onerror=alert(1)>")
+
+            Sanitize.node!(element, remove_contents: false)
+            _(element.to_html).must_equal "<#{name}></#{name}>"
+          end
+        end
+
+        # Nokogiri serializes a detached element without its namespace, so
+        # browsers would parse it as an HTML element.
+        it "should remove the contents of a foreign element that browsers would parse as an unescaped text element" do
+          svg = Nokogiri::HTML5.fragment("<svg><script>alert(1)</script><style>a{}</style></svg>").at_css("svg")
+
+          svg.children.each do |element|
+            element.unlink
+            Sanitize.node!(element, remove_contents: false)
+            _(element.to_html).must_equal "<#{element.name}></#{element.name}>"
+          end
+        end
+
+        it "should sanitize the descendants of a foreign element as if it were an HTML element" do
+          {"math" => "mrow", "svg" => "g"}.each do |root, name|
+            element = Nokogiri::HTML5.fragment("<#{root}><#{name}><style>a { font-family: x&gt;position:fixed }</style><a href=\"https://example.com/\">foo</a></#{name}></#{root}>").at_css(name)
+            element.unlink
+
+            Sanitize.node!(element, Sanitize::Config::RELAXED)
+            _(element.to_html).must_equal "<#{name}>foo</#{name}>"
+          end
+        end
+
+        # Browsers would parse the contents of a `<math>` or `<svg>` element as
+        # MathML or SVG, so an HTML `<style>` element in it would be parsed as a
+        # MathML or SVG `<style>` element whose text is parsed as markup.
+        it "should remove the contents of a <math> or <svg> element" do
+          config = Sanitize::Config.merge(Sanitize::Config::RELAXED, remove_contents: false)
+          style = %(<style>a { font-family: "<img src=x onerror=alert(1)>" }</style>)
+
+          {
+            "<math><mtext>#{style}</mtext></math>" => "math",
+            "<svg><foreignObject>#{style}</foreignObject></svg>" => "svg",
+            "<svg><math><foreignObject>#{style}</foreignObject></math></svg>" => "svg > math"
+          }.each do |html, selector|
+            element = Nokogiri::HTML5.fragment(html).at_css(selector)
+            element.unlink
+
+            Sanitize.node!(element, config)
+            _(element.to_html).must_equal "<#{element.name}></#{element.name}>"
+          end
+        end
+      end
+
       describe "when the given node is a document and <html> isn't allowlisted" do
         it "should raise a Sanitize::Error" do
           doc = Nokogiri::HTML5.parse("foo")

@@ -130,6 +130,15 @@ class Sanitize
         name = env[:node_name]
         parent = node.parent
 
+        # Nokogiri serializes an element without a parent (such as a detached
+        # node passed to `Sanitize#node!`) without its namespace, so browsers
+        # would parse it as an HTML element unless it's a `<math>` or `<svg>`
+        # element. Move it into the HTML namespace so that it and its
+        # descendants are sanitized the way browsers would parse them.
+        if parent.nil? && !node.namespace.nil? && FOREIGN_NAMESPACE_ROOTS[node.namespace.href] != name
+          node.namespace = nil
+        end
+
         # Some elements are always removed, even if they're allowlisted, since
         # browsers would parse them differently than Nokogiri did.
         force_remove = orphaned_foreign_element?(node, name, parent) ||
@@ -139,12 +148,32 @@ class Sanitize
 
         return if env[:is_allowlisted] && !force_remove
 
-        # Delete any element that isn't in the config allowlist, unless the node
-        # has already been deleted from the document.
+        # An element that should be removed but has no parent (such as a
+        # detached node passed to `Sanitize#node!`, or a node that a transformer
+        # already deleted from the document) can't be, so make it inert
+        # instead. Its contents are removed if they'd have been removed along
+        # with it, if it's an element like `<script>` or `<style>`, since
+        # browsers would parse its contents as unescaped text, or if it's a
+        # `<math>` or `<svg>` element, since browsers would parse its contents
+        # as MathML or SVG rather than HTML.
         #
-        # It's important that we not try to reparent the children of a node that
-        # has already been deleted, since that seems to trigger a memory leak in
-        # Nokogiri.
+        # It's important that we not try to reparent the children of a node
+        # that has already been deleted, since that seems to trigger a memory
+        # leak in Nokogiri.
+        if parent.nil? && !@elements.include?(name)
+          if @remove_all_contents ||
+              @remove_element_contents.include?(name) ||
+              UNESCAPED_TEXT_ELEMENTS.include?(name) ||
+              FOREIGN_NAMESPACE_ROOTS.value?(name)
+
+            node.children.unlink
+          end
+
+          node.attribute_nodes.each(&:unlink)
+          return
+        end
+
+        # Delete any element that isn't in the config allowlist.
         if (force_remove || !@elements.include?(name)) && !parent.nil?
           removal = Removal.new(parent, node.previous_sibling, node.next_sibling)
 
