@@ -174,6 +174,12 @@ describe "Sanitize::CSS" do
           _(@custom.properties("color: #fff; /* \n\ncomment */ width: 100px;"))
             .must_equal "color: #fff;  width: 100px;"
         end
+
+        it "should keep tokens separated by a comment separate" do
+          _(@custom.properties("background: red/**/blue;")).must_equal "background: red/**/blue;"
+          _(@custom.properties("background:/**/red/**/blue/**/;")).must_equal "background:red/**/blue;"
+          _(@custom.properties("width: calc(1px/**/+/**/2px);")).must_equal "width: calc(1px+/**/2px);"
+        end
       end
 
       describe "when :allow_hacks is true" do
@@ -225,6 +231,19 @@ describe "Sanitize::CSS" do
           _(@relaxed.stylesheet(".foo { color: #fff; /* \n\ncomment */ width: 100px; }"))
             .must_equal ".foo { color: #fff; /* \n\ncomment */ width: 100px; }"
         end
+
+        it "should keep tokens separated by a comment in an at-rule prelude separate" do
+          # Crass discards comments in at-rule preludes even when comments are
+          # allowed.
+          _(@relaxed.stylesheet("@media/**/screen { a { color: red } }"))
+            .must_equal "@media/**/screen { a { color: red } }"
+
+          _(@relaxed.stylesheet("@media screen and/**/(min-width: 1px) { a { color: red } }"))
+            .must_equal "@media screen and/**/(min-width: 1px) { a { color: red } }"
+
+          _(@relaxed.stylesheet("@media /* comment */ screen { a { color: red } }"))
+            .must_equal "@media  screen { a { color: red } }"
+        end
       end
 
       describe "when :allow_comments is false" do
@@ -234,6 +253,13 @@ describe "Sanitize::CSS" do
 
           _(@custom.stylesheet(".foo { color: #fff; /* \n\ncomment */ width: 100px; }"))
             .must_equal ".foo { color: #fff;  width: 100px; }"
+        end
+
+        it "should keep tokens separated by a comment separate" do
+          _(@custom.stylesheet("a/**/b { color: red }")).must_equal "a/**/b { color: red }"
+
+          _(@custom.stylesheet("a/**/.b/**/#c/**/:hover/**/>/**/d { color: red }"))
+            .must_equal "a.b#c:hover>d { color: red }"
         end
       end
 

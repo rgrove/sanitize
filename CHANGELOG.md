@@ -2,6 +2,12 @@
 
 All notable changes to Sanitize are documented in this file. The format (since version 7.0.0) is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Security
+
+- When CSS comments are removed (because `:allow_comments` is `false`, or because they're in an at-rule prelude), Sanitize now inserts an empty `/**/` comment between adjacent tokens that would otherwise merge into a different token when serialized. Previously, a value like `u/**/rl(...)` became `url(...)`, which could be used to smuggle disallowed properties and URLs past Sanitize. (GHSA-gvjx-gg7f-4rjq)
+
 ## 7.0.3 (2026-12-01)
 
 ### Security

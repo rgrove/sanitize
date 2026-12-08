@@ -4,6 +4,43 @@ require "crass"
 
 class Sanitize
   class CSS
+    # Kinds of tokens (see {FUSING_TOKEN_KINDS}) that need to be separated from
+    # a preceding ident-like token, such as an ident or a dimension.
+    IDENT_LIKE_FUSING_KINDS = Set[:bad_url, :cdc, :dimension, :function, :ident, :number, :percentage, :url, "-"].freeze
+
+    # Maps the kind of a token (see {#token_kinds}) to the kinds of tokens that,
+    # if they immediately followed it, would be tokenized differently than
+    # they were originally, as defined in the "Serialization" section of the
+    # CSS Syntax spec. Token kinds are Crass token types, except that a `:delim`
+    # token's kind is its value.
+    #
+    # For example, the ident `u` followed by the function token `rl(` would be
+    # tokenized as the function token `url(`, and the delims `/` and `*` would
+    # be tokenized as the start of a comment.
+    #
+    # https://drafts.csswg.org/css-syntax/#serialization
+    FUSING_TOKEN_KINDS = {
+      :at_keyword => IDENT_LIKE_FUSING_KINDS,
+      :dimension => IDENT_LIKE_FUSING_KINDS,
+      :hash => IDENT_LIKE_FUSING_KINDS,
+      :ident => (IDENT_LIKE_FUSING_KINDS + ["("]).freeze,
+      :number => Set[:bad_url, :cdc, :dimension, :function, :ident, :number, :percentage, :url, "%"].freeze,
+      "#" => IDENT_LIKE_FUSING_KINDS,
+      "+" => Set[:dimension, :number, :percentage].freeze,
+      "-" => IDENT_LIKE_FUSING_KINDS,
+      "." => Set[:dimension, :number, :percentage].freeze,
+      "/" => Set["*"].freeze,
+      "@" => Set[:bad_url, :cdc, :function, :ident, :url, "-"].freeze,
+
+      # A token that ends with a hex escape, like the ident `u\72`. A hex
+      # escape consumes a single whitespace character that follows it, so the
+      # whitespace would become part of the token.
+      :hex_escape => (IDENT_LIKE_FUSING_KINDS + ["(", :whitespace]).freeze
+    }.freeze
+
+    # Matches raw CSS text that ends with a hex escape, like `\72`.
+    TRAILING_HEX_ESCAPE = /(?<!\\)(?:\\\\)*\\\h{1,6}\z/
+
     attr_reader :config
 
     # -- Class Methods ---------------------------------------------------------
@@ -106,6 +143,7 @@ class Sanitize
     def properties(css)
       tree = Crass.parse_properties(css, @parse_options)
       sanitize_tree!(tree, declarations: true)
+      separate_tokens!(tree)
       Crass::Parser.stringify(tree)
     end
 
@@ -164,6 +202,8 @@ class Sanitize
     # @return [Array] Sanitized Crass CSS parse tree.
     def tree!(tree)
       sanitize_tree!(tree, declarations: false)
+      separate_tokens!(tree)
+      tree
     end
 
     # -- Protected Instance Methods --------------------------------------------
@@ -401,12 +441,137 @@ class Sanitize
       tree
     end
 
+    # Inserts an empty comment between any two adjacent tokens in the given
+    # sanitized Crass tree that would otherwise be tokenized differently when
+    # the tree is stringified, modifying the tree in place. Returns the kind
+    # (see {#token_kinds}) of the last token that would be stringified.
+    #
+    # Crass discards comments when `:allow_comments` is `false` (and always
+    # discards comments in at-rule preludes), so tokens that were separated
+    # only by a comment in the original CSS are adjacent in the tree. Without
+    # a separator, a browser would tokenize the stringified CSS differently
+    # than Crass tokenized the original. For example, `u/**/rl(x)` would
+    # become the URL `url(x)` and bypass URL validation, and `//**/*` would
+    # become the start of a comment that could hide sanitized CSS and expose
+    # CSS that was hidden inside a string.
+    #
+    # Nodes are visited in the same order in which `Crass::Parser.stringify`
+    # stringifies them. _previous_ is the kind of the token that would be
+    # stringified immediately before _nodes_.
+    def separate_tokens!(nodes, previous = nil)
+      return previous unless Array === nodes
+
+      separated = []
+
+      nodes.each do |node|
+        if Hash === node
+          case node[:node]
+          when :at_rule
+            separate_tokens!(node[:prelude], :at_keyword)
+            separate_tokens!(node[:block]) if node[:block]
+            previous = nil
+
+          when :comment
+            previous = nil
+
+          when :simple_block
+            if FUSING_TOKEN_KINDS[previous]&.include?(node[:start])
+              separated << {node: :comment, raw: "/**/", value: ""}
+            end
+
+            separate_tokens!(node[:value])
+            previous = nil
+
+          when :style_rule
+            separate_tokens!(node.dig(:selector, :tokens), previous)
+            separate_tokens!(node[:children])
+            previous = nil
+
+          else
+            if node.key?(:raw)
+              first, last = token_kinds(node)
+
+              if FUSING_TOKEN_KINDS[previous]&.include?(first)
+                separated << {node: :comment, raw: "/**/", value: ""}
+              end
+
+              previous = last
+            else
+              previous = separate_tokens!(node[:tokens], previous)
+            end
+          end
+        end
+
+        separated << node
+      end
+
+      nodes.replace(separated) if separated.size != nodes.size
+      previous
+    end
+
     # Returns `true` if the given CSS function name is a substitution function
     # whose value is determined by the browser at computed-value time. This
     # includes calls to custom functions defined with `@function`, whose names
     # begin with `--`.
     def substitution_function?(name)
       name.start_with?("--") || ["attr", "env", "if", "inherit", "var"].include?(name)
+    end
+
+    # Returns the kinds (see {FUSING_TOKEN_KINDS}) of the given Crass token as
+    # a two-element array. The first element is the kind that determines
+    # whether the token fuses with a preceding token, and the second is the
+    # kind that determines whether it fuses with a following token. Either may
+    # be `nil` if the token can't fuse in that direction.
+    def token_kinds(token)
+      type = token[:node]
+
+      kinds = case type
+      when :at_keyword, :hash
+        [nil, type]
+
+      when :bad_url, :cdc, :function, :url
+        [type, nil]
+
+      when :dimension, :ident, :number
+        [type, type]
+
+      when :percentage
+        [type, nil]
+
+      when :delim
+        [token[:value], token[:value]]
+
+      when :unicode_range
+        # Browsers tokenize a unicode range like `U+0-7F` as an ident followed
+        # by numbers and dimensions.
+        [:ident, :dimension]
+
+      when :column, :dash_match, :include_match, :prefix_match, :substring_match, :suffix_match
+        # Browsers tokenize these as a pair of delims, like `|` and `=`. The
+        # first delim matters because `/` followed by `*=` would start a
+        # comment.
+        raw = token[:raw].to_s
+        [raw[0], raw[-1]]
+
+      when :"("
+        ["(", nil]
+
+      when :whitespace
+        [:whitespace, nil]
+
+      else
+        [nil, nil]
+      end
+
+      # When :allow_hacks is enabled, Crass tokenizes the IE `*` hack (like
+      # `*color`) as a single token whose raw text includes the `*`, but
+      # browsers tokenize the `*` as a separate delim, which would start a
+      # comment if it followed a `/`.
+      kinds[0] = "*" if type != :delim && token[:raw]&.start_with?("*")
+
+      kinds[1] = :hex_escape if kinds[1] && TRAILING_HEX_ESCAPE.match?(token[:raw].to_s)
+
+      kinds
     end
 
     # Returns `true` if the given CSS function name is a URL function like
