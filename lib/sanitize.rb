@@ -157,9 +157,27 @@ class Sanitize
     end
 
     node_allowlist = Set.new
+    parent = node.parent unless node.is_a?(Nokogiri::XML::Document)
 
-    traverse(node) do |n|
-      transform_node!(n, node_allowlist)
+    if parent
+      previous_sibling = node.previous_sibling
+      next_sibling = node.next_sibling
+    end
+
+    transform = proc { |n| transform_node!(n, node_allowlist) }
+    removal = traverse(node, &transform)
+
+    # If the node was removed or replaced (such as when it's a non-allowlisted
+    # element whose children were moved into its parent), the nodes that took
+    # its place haven't been sanitized yet, so traverse them too.
+    if removal
+      traverse_replacement(removal.parent, removal.previous_sibling, removal.next_sibling, &transform)
+    elsif parent && node.parent != parent
+      # The node was removed or replaced by a custom transformer, so we only
+      # know which siblings surrounded it before traversal. If either has also
+      # been removed, err on the side of caution and traverse from the beginning
+      # or to the end of the parent's children.
+      traverse_replacement(parent, previous_sibling, next_sibling, &transform)
     end
 
     node
@@ -188,7 +206,12 @@ class Sanitize
     node.to_html(preserve_newline: true)
   end
 
+  # Runs each transformer on the given _node_. If the node was removed by the
+  # `CleanElement` transformer, returns a {Transformers::CleanElement::Removal}
+  # describing where it was. Otherwise returns `nil`.
   def transform_node!(node, node_allowlist)
+    removal = nil
+
     @transformers.each do |transformer|
       # Since transform_node! may be called in a tight loop to process thousands
       # of items, we can optimize both memory and CPU performance by:
@@ -205,7 +228,9 @@ class Sanitize
 
       result = transformer.call(**config)
 
-      if result.is_a?(Hash)
+      if result.is_a?(Transformers::CleanElement::Removal)
+        removal = result
+      elsif result.is_a?(Hash)
         result_allowlist = result[:node_allowlist] || result[:node_whitelist]
 
         if result_allowlist.respond_to?(:each)
@@ -214,27 +239,46 @@ class Sanitize
       end
     end
 
-    node
+    removal
   end
 
   # Performs top-down traversal of the given node, operating first on the node
-  # itself, then traversing each child (if any) in order.
+  # itself, then traversing each child (if any) in order. Returns the result of
+  # yielding the node itself.
   def traverse(node, &block)
-    yield node
+    result = yield node
 
     child = node.child
+    traverse_siblings(node, child, nil, &block) unless child.nil?
 
-    while child
-      prev = child.previous_sibling
-      traverse(child, &block)
+    result
+  end
 
-      child = if child.parent == node
-        child.next_sibling
+  # Traverses the nodes in _parent_ that took the place of a node that was
+  # removed or replaced, which are the nodes between _previous_sibling_ and
+  # _next_sibling_. If either sibling is `nil` or is no longer in _parent_, the
+  # range extends to the beginning or end of _parent_'s children.
+  def traverse_replacement(parent, previous_sibling, next_sibling, &block)
+    first = (previous_sibling&.parent == parent) ? previous_sibling.next_sibling : parent.child
+    stop = (next_sibling&.parent == parent) ? next_sibling : nil
+
+    traverse_siblings(parent, first, stop, &block)
+  end
+
+  # Traverses _node_ and each of its following siblings in _parent_, stopping
+  # before _stop_ or after the last sibling if _stop_ is `nil`.
+  def traverse_siblings(parent, node, stop, &block)
+    while node && node != stop
+      prev = node.previous_sibling
+      traverse(node, &block)
+
+      node = if node.parent == parent
+        node.next_sibling
       else
-        # The child was unlinked or reparented, so traverse the previous node's
+        # The node was unlinked or reparented, so traverse the previous node's
         # next sibling, or the parent's first child if there is no previous
         # node.
-        prev ? prev.next_sibling : node.child
+        prev ? prev.next_sibling : parent.child
       end
     end
   end

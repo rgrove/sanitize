@@ -151,6 +151,118 @@ describe "Sanitize" do
         _(frag.to_html).must_equal "Lorem ipsum dolor sit amet "
       end
 
+      describe "when the given node is an allowlisted element with a parent" do
+        before do
+          @s = Sanitize.new(Sanitize::Config::BASIC)
+        end
+
+        it "should sanitize the element and its descendants" do
+          frag = Nokogiri::HTML5.fragment(%[<p title="x"><b onclick="alert(1)">foo</b><script>alert(1)</script></p>])
+          node = frag.at_css("p")
+
+          _(@s.node!(node)).must_be_same_as(node)
+          _(frag.to_html).must_equal "<p><b>foo</b></p>"
+        end
+
+        it "should not sanitize the element's siblings" do
+          frag = Nokogiri::HTML5.fragment(%(<i onclick="a">x</i><p>foo</p><i onclick="b">y</i>))
+          @s.node!(frag.at_css("p"))
+
+          _(frag.to_html).must_equal %(<i onclick="a">x</i><p>foo</p><i onclick="b">y</i>)
+        end
+      end
+
+      describe "when the given node is a non-allowlisted element with a parent" do
+        before do
+          @s = Sanitize.new(Sanitize::Config::BASIC)
+        end
+
+        it "should sanitize the element's descendants after moving them into its parent" do
+          frag = Nokogiri::HTML5.fragment(%[<div id="host"><form onmouseover="alert(1)"><img src="x" onerror="alert(1)"><a href="javascript:alert(1)" onclick="alert(1)">x</a><script>alert(1)</script><b title="x">y</b></form></div>])
+          @s.node!(frag.at_css("form"))
+
+          _(frag.to_html).must_equal %(<div id="host"><a rel="nofollow">x</a><b>y</b></div>)
+        end
+
+        it "should return the removed element without its attributes" do
+          frag = Nokogiri::HTML5.fragment(%[<div><form id="a" onmouseover="alert(1)">x</form></div>])
+          form = frag.at_css("form")
+
+          _(@s.node!(form)).must_be_same_as(form)
+          _(form.parent).must_be_nil
+          _(form.to_html).must_equal "<form></form>"
+        end
+
+        it "should remove the element's contents if configured to" do
+          frag = Nokogiri::HTML5.fragment(%[<div>a<script>alert(1)</script>b</div>])
+          @s.node!(frag.at_css("script"))
+
+          _(frag.to_html).must_equal "<div>ab</div>"
+        end
+
+        it "should sanitize the element's descendants when it's replaced with whitespace" do
+          frag = Nokogiri::HTML5.fragment(%[<div>a<p onclick="alert(1)"><b onclick="alert(1)">x</b><img src="x" onerror="alert(1)"></p>b</div>])
+          Sanitize.node!(frag.at_css("p"), Sanitize::Config::RESTRICTED)
+
+          _(frag.to_html).must_equal "<div>a <b>x</b> b</div>"
+        end
+
+        it "should not sanitize the element's siblings" do
+          frag = Nokogiri::HTML5.fragment(%(<i onclick="a">x</i><form><b onclick="c">y</b></form><i onclick="b">z</i>))
+          @s.node!(frag.at_css("form"))
+
+          _(frag.to_html).must_equal %(<i onclick="a">x</i><b>y</b><i onclick="b">z</i>)
+        end
+
+        it "should sanitize the element's descendants with its own config when called from a transformer" do
+          transformer = lambda do |env|
+            Sanitize.node!(env[:node], Sanitize::Config::RESTRICTED) if env[:node_name] == "div"
+          end
+
+          _(Sanitize.fragment(%(<div><a href="http://example.com/" title="t">x</a><i>y</i></div>), Sanitize::Config.merge(Sanitize::Config::RELAXED, transformers: transformer)))
+            .must_equal " x<i>y</i> "
+        end
+
+        it "should sanitize the element's descendants when a transformer moves the element's next sibling before it" do
+          transformer = lambda do |env|
+            node = env[:node]
+            node.add_previous_sibling(node.next_sibling) if node.name == "div" && node.next_sibling
+          end
+
+          frag = Nokogiri::HTML5.fragment(%(<p>a</p><div><b onclick="alert(1)">x</b><script>alert(1)</script></div><span>y</span>))
+          Sanitize.node!(frag.at_css("div"), Sanitize::Config.merge(Sanitize::Config::BASIC, transformers: transformer))
+
+          _(frag.to_html).must_equal "<p>a</p><span>y</span> <b>x</b> "
+        end
+
+        it "should not sanitize the element's siblings when a transformer removes the element's previous sibling" do
+          transformer = lambda do |env|
+            env[:node].previous_sibling&.unlink if env[:node_name] == "div"
+          end
+
+          frag = Nokogiri::HTML5.fragment(%(<a href="javascript:x()">a</a><i>b</i><div><b onclick="alert(1)">x</b></div><a href="javascript:y()">c</a>))
+          Sanitize.node!(frag.at_css("div"), Sanitize::Config.merge(Sanitize::Config::BASIC, transformers: transformer))
+
+          _(frag.to_html).must_equal %(<a href="javascript:x()">a</a> <b>x</b> <a href="javascript:y()">c</a>)
+        end
+
+        it "should sanitize the element's descendants when a transformer replaces the element with them" do
+          transformer = lambda do |env|
+            node = env[:node]
+
+            if node.name == "div"
+              node.add_previous_sibling(node.children)
+              node.unlink
+            end
+          end
+
+          frag = Nokogiri::HTML5.fragment(%(<p>a</p><div><img src="x" onerror="alert(1)"></div><p onclick="x">b</p>))
+          Sanitize.node!(frag.at_css("div"), elements: %w[img p], attributes: {"img" => ["src"]}, transformers: transformer)
+
+          _(frag.to_html).must_equal %(<p>a</p><img src="x"><p onclick="x">b</p>)
+        end
+      end
+
       describe "when the given node is a document and <html> isn't allowlisted" do
         it "should raise a Sanitize::Error" do
           doc = Nokogiri::HTML5.parse("foo")

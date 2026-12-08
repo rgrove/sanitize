@@ -10,6 +10,8 @@ All notable changes to Sanitize are documented in this file. The format (since v
 
 - In the contents of a `<style>` element, Sanitize now only escapes `</` as `<\/` when it's followed by `style`. Previously, escaping `</*` kept `/*` from starting a comment, so browsers could parse CSS that Sanitize had treated as a comment. (GHSA-gvjx-gg7f-4rjq)
 
+- When `Sanitize#node!` removes a non-allowlisted element that has a parent, the children that replace it are now sanitized. Previously, they were left unsanitized. (GHSA-v33q-c83g-g2f2)
+
 ## 7.0.3 (2026-12-01)
 
 ### Security

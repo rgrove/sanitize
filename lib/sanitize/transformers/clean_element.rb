@@ -3,6 +3,15 @@
 class Sanitize
   module Transformers
     class CleanElement
+      # Describes where an element removed by this transformer was, so that
+      # Sanitize can find and traverse the nodes that took its place (its
+      # children and any whitespace added around them): they're the nodes
+      # between _previous_sibling_ and _next_sibling_ in _parent_. A `nil`
+      # sibling means the range extends to the beginning or end of _parent_.
+      #
+      # @api private
+      Removal = Struct.new(:parent, :previous_sibling, :next_sibling)
+
       # Maps the namespace URI of each foreign element type supported by HTML to
       # the name of its root element.
       FOREIGN_NAMESPACE_ROOTS = {
@@ -123,6 +132,8 @@ class Sanitize
         # has already been deleted, since that seems to trigger a memory leak in
         # Nokogiri.
         if (force_remove || !@elements.include?(name)) && !parent.nil?
+          removal = Removal.new(parent, node.previous_sibling, node.next_sibling)
+
           # Elements like br, div, p, etc. need to be replaced with whitespace
           # in order to preserve readability.
           if @whitespace_elements.include?(name)
@@ -144,8 +155,12 @@ class Sanitize
             end
           end
 
+          # Remove the element's attributes too so that it's inert even if a
+          # reference to it is kept, such as when it's the node passed to
+          # {Sanitize#node!}.
+          node.attribute_nodes.each(&:unlink)
           node.unlink
-          return
+          return removal
         end
 
         attr_allowlist = @attributes[name] || @attributes[:all]
