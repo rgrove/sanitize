@@ -62,5 +62,47 @@ describe "Sanitize::Transformers::CleanComment" do
 
       _(s.fragment("<svg><textarea><!-- comment --></textarea></svg>")).must_equal "<svg><textarea></textarea></svg>"
     end
+
+    # An HTML parser never produces a comment like this, but one can be created
+    # programmatically before a node is passed to `Sanitize#node!`.
+    it "should remove comments that would end early when serialized" do
+      ["--><img src=x onerror=alert(1)>", "--!><img>", "><img>", "-><img>", "a-->b"].each do |content|
+        frag = Nokogiri::HTML5.fragment("<div></div>")
+        frag.at_css("div") << Nokogiri::XML::Comment.new(frag.document, content)
+        @s.node!(frag)
+
+        _(frag.to_html).must_equal("<div></div>", "content: #{content.inspect}")
+      end
+    end
+
+    it "should remove allowlisted comments that would end early when serialized" do
+      s = Sanitize.new(
+        elements: ["div"],
+        transformers: ->(env) { {node_allowlist: [env[:node]]} if env[:node].comment? }
+      )
+
+      frag = Nokogiri::HTML5.fragment("<div></div>")
+      frag.at_css("div") << Nokogiri::XML::Comment.new(frag.document, "--><img src=x onerror=alert(1)>")
+      s.node!(frag)
+
+      _(frag.to_html).must_equal "<div></div>"
+    end
+
+    it "should keep programmatically created comments that wouldn't end early when serialized" do
+      ["-", "--", "a-", "a--", "a--!", "x->", "<!-", "a->b"].each do |content|
+        frag = Nokogiri::HTML5.fragment("<div></div>")
+        frag.at_css("div") << Nokogiri::XML::Comment.new(frag.document, content)
+        @s.node!(frag)
+
+        _(frag.to_html).must_equal("<div><!--#{content}--></div>", "content: #{content.inspect}")
+      end
+    end
+
+    it "should empty a comment that would end early when serialized if it doesn't have a parent" do
+      comment = Nokogiri::XML::Comment.new(Nokogiri::HTML5::Document.new, "--><img src=x onerror=alert(1)>")
+      @s.node!(comment)
+
+      _(comment.to_html).must_equal "<!---->"
+    end
   end
 end

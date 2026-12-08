@@ -16,6 +16,8 @@ All notable changes to Sanitize are documented in this file. The format (since v
 
   - Processing instructions are now always removed. Previously, they were kept regardless of the config.
 
+  - Comments that would end early when serialized (because they contain `-->` or `--!>`, or begin with `>` or `->`) are now always removed.
+
 ### Fixed
 
 - Fixed a bug that could cause Sanitize to skip sanitizing the contents of a removed element, skip its remaining siblings, or get stuck in an infinite loop when a transformer moved nodes around the element before it was removed.

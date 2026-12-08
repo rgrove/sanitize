@@ -25,6 +25,11 @@ class Sanitize
       xmp
     ]).freeze
 
+    # Matches the content of a comment that would end the comment early when
+    # serialized, since anything after the end of the comment would be parsed
+    # as markup.
+    UNSAFE_COMMENT_CONTENT = /\A-?>|--!?>/
+
     CleanComment = lambda do |env|
       node = env[:node]
 
@@ -43,7 +48,20 @@ class Sanitize
         parent = parent.parent
       end
 
-      node.unlink unless env[:config][:allow_comments] || env[:is_allowlisted]
+      # Comments that would end early when serialized are also always removed.
+      # An HTML parser never produces a comment like this, but one can be
+      # created programmatically, such as before a node is passed to
+      # {Sanitize#node!}.
+      return if (env[:config][:allow_comments] || env[:is_allowlisted]) &&
+        !UNSAFE_COMMENT_CONTENT.match?(node.content)
+
+      # A comment without a parent (such as one passed to {Sanitize#node!})
+      # can't be removed, so it's emptied instead.
+      if node.parent.nil?
+        node.content = ""
+      else
+        node.unlink
+      end
     end
   end
 end
