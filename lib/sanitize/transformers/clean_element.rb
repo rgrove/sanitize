@@ -42,7 +42,9 @@ class Sanitize
         "select" => Set["hr", "optgroup", "option"].freeze
       }.freeze
 
-      # Elements whose content is treated as unescaped text by HTML parsers.
+      # Elements whose content is treated as unescaped text by HTML parsers and
+      # whose text is serialized without escaping by Nokogiri's HTML5
+      # serializer.
       UNESCAPED_TEXT_ELEMENTS = Set.new(%w[
         iframe
         noembed
@@ -53,6 +55,17 @@ class Sanitize
         style
         xmp
       ])
+
+      # Maps the name of each element in {UNESCAPED_TEXT_ELEMENTS} that can be
+      # closed by an end tag to a regex that matches an end tag that would
+      # close it if it appeared in the element's serialized text.
+      #
+      # `<plaintext>` is excluded because nothing can close it.
+      #
+      # https://html.spec.whatwg.org/multipage/parsing.html#rawtext-end-tag-name-state
+      UNESCAPED_TEXT_END_TAGS = (UNESCAPED_TEXT_ELEMENTS - ["plaintext"]).to_h { |name|
+        [name, %r{</#{name}[\t\n\f\r />]}i]
+      }.freeze
 
       # Attributes that need additional escaping on `<a>` elements due to unsafe
       # libxml2 behavior.

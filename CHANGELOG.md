@@ -18,6 +18,8 @@ All notable changes to Sanitize are documented in this file. The format (since v
 
   - Comments that would end early when serialized (because they contain `-->` or `--!>`, or begin with `>` or `->`) are now always removed.
 
+  - The contents of a raw text element like `<script>` or `<xmp>` are now removed if its text contains the element's own end tag.
+
 ### Fixed
 
 - Fixed a bug that could cause Sanitize to skip sanitizing the contents of a removed element, skip its remaining siblings, or get stuck in an infinite loop when a transformer moved nodes around the element before it was removed.

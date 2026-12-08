@@ -472,4 +472,102 @@ describe "Malicious HTML" do
       end
     end
   end
+
+  # An HTML parser never produces an unescaped text element like `<xmp>` whose
+  # text contains its own end tag, but one can be created programmatically
+  # before it's sanitized with `Sanitize#node!`. Since Nokogiri serializes the
+  # text without escaping it, the end tag would close the element early and
+  # anything after it would be parsed as markup.
+  describe "unescaped text element containing its own end tag" do
+    before do
+      @s = Sanitize.new(elements: %w[b noembed noframes script svg xmp], remove_contents: ["script"])
+    end
+
+    def build_fragment(name)
+      frag = Nokogiri::HTML5.fragment("<#{name}></#{name}>")
+      [frag, frag.at_css(name)]
+    end
+
+    def text(node, content)
+      Nokogiri::XML::Text.new(content, node.document)
+    end
+
+    %w[noembed noframes script xmp].each do |name|
+      it "removes the contents of `<#{name}>` if its text contains `</#{name}>`" do
+        frag, node = build_fragment(name)
+        node << text(node, "</#{name}><img src=x onerror=alert(1)>")
+        @s.node!(frag)
+
+        assert_equal("<#{name}></#{name}>", frag.to_html)
+      end
+    end
+
+    it "matches end tags case-insensitively and with any valid terminator" do
+      ["</XMP>", "</xmp ", "</xmp\t", "</xmp\n", "</xmp\f", "</xmp\r", "</xmp/"].each do |end_tag|
+        frag, node = build_fragment("xmp")
+        node << text(node, "#{end_tag}<img src=x onerror=alert(1)>")
+        @s.node!(frag)
+
+        assert_equal("<xmp></xmp>", frag.to_html, "end tag: #{end_tag.inspect}")
+      end
+    end
+
+    it "removes the contents if the end tag is split across adjacent text nodes" do
+      frag, node = build_fragment("xmp")
+      node << text(node, "</xm")
+      node << text(node, "p><img src=x onerror=alert(1)>")
+      @s.node!(frag)
+
+      assert_equal("<xmp></xmp>", frag.to_html)
+    end
+
+    it "removes the contents if the end tag is in the text of a removed child element" do
+      frag, node = build_fragment("xmp")
+      node << frag.document.create_element("b", "</xmp><img src=x onerror=alert(1)>")
+      @s.node!(frag)
+
+      assert_equal("<xmp></xmp>", frag.to_html)
+    end
+
+    it "removes the contents if the end tag is formed by removing an element between text nodes" do
+      frag, node = build_fragment("xmp")
+      node << text(node, "</xmp")
+      node << frag.document.create_element("script", "x")
+      node << text(node, "><img src=x onerror=alert(1)>")
+      @s.node!(frag)
+
+      assert_equal("<xmp></xmp>", frag.to_html)
+    end
+
+    it "removes the contents if the end tag is in a CDATA section" do
+      frag, node = build_fragment("xmp")
+      node << Nokogiri::XML::CDATA.new(frag.document, "</xmp><img src=x onerror=alert(1)>")
+      @s.node!(frag)
+
+      assert_equal("<xmp></xmp>", frag.to_html)
+    end
+
+    it "keeps text that doesn't contain the element's own end tag" do
+      ["</xmpfoo><b>", "</xmp", "</noembed><b>", "<xmp><b>"].each do |content|
+        frag, node = build_fragment("xmp")
+        node << text(node, content)
+        @s.node!(frag)
+
+        assert_equal("<xmp>#{content}</xmp>", frag.to_html, "content: #{content.inspect}")
+      end
+    end
+
+    it "keeps escaped text in a foreign element" do
+      frag = Nokogiri::HTML5.fragment("<svg><xmp></xmp></svg>")
+      node = frag.at_css("xmp")
+      node << text(node, "</xmp><img src=x onerror=alert(1)>")
+      @s.node!(frag)
+
+      assert_equal("<svg><xmp>&lt;/xmp&gt;&lt;img src=x onerror=alert(1)&gt;</xmp></svg>", frag.to_html)
+    end
+
+    it "keeps parsed text" do
+      assert_equal("<xmp>&lt;/xmp&gt;</xmp>", @s.fragment("<xmp>&lt;/xmp&gt;</xmp>"))
+    end
+  end
 end

@@ -273,6 +273,15 @@ describe "Sanitize" do
 
           _(frag.to_html).must_equal %(<div>a<i onclick="x">b</i><img src="x"></div>)
         end
+
+        it "should remove the contents of an unescaped text parent if the element's text would end it early" do
+          frag = Nokogiri::HTML5.fragment("<xmp></xmp>")
+          b = frag.document.create_element("b", "</xmp><img src=x onerror=alert(1)>")
+          frag.at_css("xmp") << b
+          Sanitize.node!(b, Sanitize::Config::RELAXED)
+
+          _(frag.to_html).must_equal "<xmp></xmp>"
+        end
       end
 
       describe "when the given node is a document and <html> isn't allowlisted" do

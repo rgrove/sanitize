@@ -204,6 +204,23 @@ class Sanitize
     html
   end
 
+  # Removes the children of _node_ if it's an HTML element whose text is
+  # serialized without escaping, such as `<xmp>`, and its text contains an end
+  # tag that would close the element early, since anything after the end tag
+  # would be parsed as markup.
+  #
+  # An HTML parser never produces an element like this, but one can be created
+  # programmatically, such as by adding text to an element before passing it
+  # to {#node!}.
+  def remove_unsafe_unescaped_text!(node)
+    return unless node.element? && node.namespace.nil?
+
+    end_tag_regex = Transformers::CleanElement::UNESCAPED_TEXT_END_TAGS[node.name]
+    return unless end_tag_regex&.match?(node.content)
+
+    node.children.unlink
+  end
+
   # Returns the node at which to resume traversing the children of _parent_
   # after CleanElement removed one of them, described by _removal_, which was
   # preceded by _prev_ when traversal reached it. The nodes that took its place
@@ -283,7 +300,11 @@ class Sanitize
     result = yield node
 
     child = node.child
-    traverse_siblings(node, child, nil, &block) unless child.nil?
+
+    unless child.nil?
+      traverse_siblings(node, child, nil, &block)
+      remove_unsafe_unescaped_text!(node)
+    end
 
     result
   end
@@ -297,6 +318,9 @@ class Sanitize
     stop = (next_sibling&.parent == parent) ? next_sibling : nil
 
     traverse_siblings(parent, first, stop, &block)
+
+    # Text that took the node's place may have made the parent's text unsafe.
+    remove_unsafe_unescaped_text!(parent)
   end
 
   # Traverses _node_ and each of its following siblings in _parent_, stopping
