@@ -14,6 +14,7 @@ require_relative "sanitize/transformers/clean_comment"
 require_relative "sanitize/transformers/clean_css"
 require_relative "sanitize/transformers/clean_doctype"
 require_relative "sanitize/transformers/clean_element"
+require_relative "sanitize/transformers/clean_processing_instruction"
 
 class Sanitize
   attr_reader :config
@@ -110,6 +111,7 @@ class Sanitize
 
     @transformers << Transformers::CleanDoctype
     @transformers << Transformers::CleanCDATA
+    @transformers << Transformers::CleanProcessingInstruction
 
     @transformer_config = {config: @config}
   end
