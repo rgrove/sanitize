@@ -74,6 +74,73 @@ describe "Transformers" do
     _(removed.map(&:to_html)).must_equal ["<aside><b>note</b></aside>"]
   end
 
+  it "should sanitize the contents of a removed element whose previous sibling was moved after it by a transformer" do
+    transformer = lambda do |env|
+      node = env[:node]
+      node.add_next_sibling(node.previous_sibling) if node.name == "div" && node.previous_sibling&.name == "p"
+    end
+
+    _(Sanitize.fragment(%(<p>a</p><div><b onclick="alert(1)">x</b><script>alert(1)</script></div><i>y</i>),
+      Sanitize::Config.merge(Sanitize::Config::BASIC, transformers: transformer)))
+      .must_equal " <b>x</b> <p>a</p><i>y</i>"
+  end
+
+  it "should sanitize the siblings of a removed element that a transformer moved past them" do
+    transformer = lambda do |env|
+      node = env[:node]
+      node.parent.add_child(node) if node.name == "x" && node.next_sibling
+    end
+
+    _(Sanitize.fragment(%(<div><x>k</x><img src="x" onerror="alert(1)"><b onclick="alert(2)">b</b></div>),
+      elements: %w[b div img],
+      attributes: {"img" => ["src"]},
+      transformers: transformer))
+      .must_equal %(<div><img src="x"><b>b</b>k</div>)
+  end
+
+  it "should sanitize the contents and siblings of a removed element whose previous sibling was moved to a different parent by a transformer" do
+    transformer = lambda do |env|
+      node = env[:node]
+      node.parent.next_sibling.prepend_child(node.previous_sibling) if node.name == "x" && node.previous_sibling&.name == "b"
+    end
+
+    _(fragment_without_hanging(%(<div><b>k</b><x><img src="x" onerror="alert(1)"></x><i onclick="alert(2)">z</i></div><p><u>q</u></p>),
+      elements: %w[b div i img p u],
+      attributes: {"img" => ["src"]},
+      transformers: transformer))
+      .must_equal %(<div><img src="x"><i>z</i></div><p><b>k</b><u>q</u></p>)
+  end
+
+  it "should sanitize the siblings of an element that a transformer unlinked after moving its previous sibling to a different parent" do
+    transformer = lambda do |env|
+      node = env[:node]
+
+      if node.name == "x"
+        node.parent.next_sibling.prepend_child(node.previous_sibling) if node.previous_sibling&.name == "b"
+        node.unlink
+      end
+    end
+
+    _(fragment_without_hanging(%(<div><b>k</b><x>x</x><i onclick="alert(1)">z</i></div><p><u>q</u></p>),
+      elements: %w[b div i p u],
+      transformers: transformer))
+      .must_equal %(<div><i>z</i></div><p><b>k</b><u>q</u></p>)
+  end
+
+  it "should sanitize the contents of a removed element that was moved to a different parent by a transformer" do
+    transformer = lambda do |env|
+      node = env[:node]
+      previous_sibling = node.previous_sibling
+      previous_sibling << node if node.name == "x" && previous_sibling&.name == "div"
+    end
+
+    _(Sanitize.fragment(%(<div>a</div><x><img src="x" onerror="alert(1)"></x><i>z</i>),
+      elements: %w[div i img],
+      attributes: {"img" => ["src"]},
+      transformers: transformer))
+      .must_equal %(<div>a<img src="x"></div><i>z</i>)
+  end
+
   # https://github.com/rgrove/sanitize/issues/255
   it "should not loop forever when a transformer adds an element to text in a removed text content element" do
     linkify = lambda do |env|

@@ -12,6 +12,10 @@ All notable changes to Sanitize are documented in this file. The format (since v
 
 - When `Sanitize#node!` removes a non-allowlisted element that has a parent, the children that replace it are now sanitized. Previously, they were left unsanitized. (GHSA-v33q-c83g-g2f2)
 
+### Fixed
+
+- Fixed a bug that could cause Sanitize to skip sanitizing the contents of a removed element, skip its remaining siblings, or get stuck in an infinite loop when a transformer moved nodes around the element before it was removed.
+
 ## 7.0.3 (2026-12-01)
 
 ### Security

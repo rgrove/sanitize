@@ -261,6 +261,18 @@ describe "Sanitize" do
 
           _(frag.to_html).must_equal %(<p>a</p><img src="x"><p onclick="x">b</p>)
         end
+
+        it "should sanitize the element's descendants when a transformer moves one of them past the element's next sibling" do
+          transformer = lambda do |env|
+            node = env[:node]
+            node.parent.add_child(node) if node.name == "x" && node.next_sibling
+          end
+
+          frag = Nokogiri::HTML5.fragment(%(<div><form><x><img src="x" onerror="alert(1)"></x>a</form><i onclick="x">b</i></div>))
+          Sanitize.node!(frag.at_css("form"), elements: %w[div i img], attributes: {"img" => ["src"]}, transformers: transformer)
+
+          _(frag.to_html).must_equal %(<div>a<i onclick="x">b</i><img src="x"></div>)
+        end
       end
 
       describe "when the given node is a document and <html> isn't allowlisted" do

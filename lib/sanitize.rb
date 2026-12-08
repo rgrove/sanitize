@@ -202,6 +202,38 @@ class Sanitize
     html
   end
 
+  # Returns the node at which to resume traversing the children of _parent_
+  # after CleanElement removed one of them, described by _removal_, which was
+  # preceded by _prev_ when traversal reached it. The nodes that took its place
+  # must be traversed, as must any siblings that a transformer moved it past
+  # before it was removed.
+  def resume_after_removal(parent, prev, removal, stop, &block)
+    first = removal.previous_sibling ? removal.previous_sibling.next_sibling : parent.child
+
+    # Nothing was moved, so traversal can resume at the nodes that took the
+    # removed node's place.
+    return first if removal.previous_sibling == prev
+
+    # A transformer moved the node or its previous sibling, so resume after the
+    # previous sibling. If the nodes that took the removed node's place won't
+    # be reached from there, traverse them first.
+    resume = (prev&.parent == parent) ? prev.next_sibling : parent.child
+
+    unless first == removal.next_sibling
+      reached = false
+      sibling = resume
+
+      while sibling && sibling != stop
+        break reached = true if sibling == first
+        sibling = sibling.next_sibling
+      end
+
+      traverse_replacement(parent, removal.previous_sibling, removal.next_sibling, &block) unless reached
+    end
+
+    resume
+  end
+
   def to_html(node)
     node.to_html(preserve_newline: true)
   end
@@ -270,15 +302,20 @@ class Sanitize
   def traverse_siblings(parent, node, stop, &block)
     while node && node != stop
       prev = node.previous_sibling
-      traverse(node, &block)
+      removal = traverse(node, &block)
 
       node = if node.parent == parent
         node.next_sibling
+      elsif removal&.parent == parent
+        resume_after_removal(parent, prev, removal, stop, &block)
       else
         # The node was unlinked or reparented, so traverse the previous node's
         # next sibling, or the parent's first child if there is no previous
-        # node.
-        prev ? prev.next_sibling : parent.child
+        # node or it was also moved to a different parent. If CleanElement
+        # removed the node after a transformer moved it to a different parent,
+        # first traverse the nodes that took its place there.
+        traverse_replacement(removal.parent, removal.previous_sibling, removal.next_sibling, &block) if removal
+        (prev&.parent == parent) ? prev.next_sibling : parent.child
       end
     end
   end
