@@ -133,6 +133,7 @@ class Sanitize
         # Some elements are always removed, even if they're allowlisted, since
         # browsers would parse them differently than Nokogiri did.
         force_remove = orphaned_foreign_element?(node, name, parent) ||
+          unsupported_namespace?(node) ||
           invalid_select_descendant?(name, parent) ||
           text_content_element?(parent)
 
@@ -352,6 +353,19 @@ class Sanitize
       # elements ensures that only text remains inside text content elements.
       def text_content_element?(parent)
         !!parent&.element? && TEXT_CONTENT_ELEMENTS.include?(parent.name.downcase)
+      end
+
+      # Returns `true` if _node_ is in a namespace other than HTML, MathML, or
+      # SVG (such as the XHTML namespace).
+      #
+      # An HTML parser never produces an element like this, but one can be
+      # created programmatically. Nokogiri serializes it as if it were an HTML
+      # element, so browsers would parse it as one, but Nokogiri escapes its
+      # text even if it's an element like `<style>` or `<xmp>` whose contents
+      # browsers wouldn't unescape.
+      def unsupported_namespace?(node)
+        namespace = node.namespace
+        !namespace.nil? && !FOREIGN_NAMESPACE_ROOTS.key?(namespace.href)
       end
     end
   end

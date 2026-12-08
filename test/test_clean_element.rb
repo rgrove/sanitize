@@ -628,5 +628,22 @@ describe "Sanitize::Transformers::CleanElement" do
         Sanitize.fragment("<math><mi>x</mi><mo>+</mo></math>", elements: %w[math mi mo])
       )
     end
+
+    # Nokogiri serializes these elements as if they were HTML elements but
+    # escapes their text, even if they're elements like `<style>` or `<xmp>`
+    # whose contents browsers wouldn't unescape.
+    it "always removes elements in namespaces other than HTML, MathML, and SVG" do
+      frag = Nokogiri::HTML5.fragment("<div></div>")
+      div = frag.at_css("div")
+
+      {"http://www.w3.org/1999/xhtml" => "x", "urn:x" => "y"}.each do |namespace, text|
+        xmp = frag.document.create_element("xmp", text)
+        xmp.add_namespace_definition(nil, namespace)
+        div << xmp
+      end
+
+      Sanitize.node!(frag, elements: %w[div xmp], remove_contents: false)
+      assert_equal "<div>xy</div>", frag.to_html
+    end
   end
 end

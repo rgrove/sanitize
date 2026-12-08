@@ -20,6 +20,10 @@ All notable changes to Sanitize are documented in this file. The format (since v
 
   - The contents of a raw text element like `<script>` or `<xmp>` are now removed if its text contains the element's own end tag.
 
+  - An HTML `<style>` element with a non-lowercase name like `<STYLE>` is now renamed to `<style>`.
+
+  - Elements in a namespace other than HTML, MathML, or SVG are now always removed.
+
 ### Fixed
 
 - Fixed a bug that could cause Sanitize to skip sanitizing the contents of a removed element, skip its remaining siblings, or get stuck in an infinite loop when a transformer moved nodes around the element before it was removed.

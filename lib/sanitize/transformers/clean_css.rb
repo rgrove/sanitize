@@ -46,6 +46,17 @@ class Sanitize
           return unless node.type == Nokogiri::XML::Node::ELEMENT_NODE &&
             env[:node_name] == "style"
 
+          # Nokogiri only serializes the text of a `<style>` element without
+          # escaping it if the element is in the HTML namespace and its name is
+          # lowercase, but browsers parse `<STYLE>` or a `<style>` element in
+          # any namespace other than MathML or SVG as an HTML `<style>` element
+          # and wouldn't unescape the CSS. An element like this can only be
+          # created programmatically.
+          unless Transformers::CleanElement::FOREIGN_NAMESPACE_ROOTS.key?(node.namespace&.href)
+            node.namespace = nil unless node.namespace.nil?
+            node.name = "style" unless node.name == "style"
+          end
+
           css = @scss.stylesheet(node.content)
 
           # The original contents are removed even if the element is removed so

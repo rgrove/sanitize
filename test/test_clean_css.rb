@@ -65,4 +65,31 @@ describe "Sanitize::Transformers::CSS::CleanElement" do
   it "should remove the <style> element if the sanitized CSS is empty" do
     _(@s.fragment("<style></style>")).must_equal ""
   end
+
+  # An HTML parser always produces lowercase element names, but an element with
+  # an uppercase name can be created programmatically. Nokogiri would escape
+  # its text, but browsers wouldn't unescape it, so the `;` in `&lt;` would
+  # end a declaration that Sanitize saw as continuing.
+  it "should serialize the CSS in an HTML <style> element with an uppercase name without escaping it" do
+    frag = Nokogiri::HTML5.fragment("<div></div>")
+    style = frag.document.create_element("STYLE")
+    style << Nokogiri::XML::Text.new("p { font-family: a <position:fixed }", frag.document)
+    frag.at_css("div") << style
+    @s.node!(frag)
+
+    _(frag.to_html).must_equal "<div><style>p { font-family: a <position:fixed }</style></div>"
+  end
+
+  # Nokogiri serializes an element in a namespace other than HTML, MathML, or
+  # SVG as if it were an HTML element but escapes its text.
+  it "should serialize the CSS in a <style> element in an unsupported namespace without escaping it" do
+    ["http://www.w3.org/1999/xhtml", "urn:x"].each do |namespace|
+      style = Nokogiri::HTML5::Document.new.create_element("style")
+      style.add_namespace_definition(nil, namespace)
+      style << Nokogiri::XML::Text.new("p { font-family: a <position:fixed }", style.document)
+      @s.node!(style)
+
+      _(style.to_html).must_equal "<style>p { font-family: a <position:fixed }</style>"
+    end
+  end
 end
