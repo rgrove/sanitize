@@ -298,9 +298,25 @@ describe "Malicious CSS" do
 
     it "is not possible to prematurely end a <style> element" do
       assert_equal(
-        %[<style>@media<\\/sty/**/le><iframe srcdoc='<script>alert(document.domain)<\\/script>'>{}</style>],
+        %[<style>@media</sty/**/le><iframe srcdoc='<script>alert(document.domain)</script>'>{}</style>],
         @s.fragment(%[<style>@media</sty/**/le><iframe srcdoc='<script>alert(document.domain)</script>'></style>])
       )
+    end
+
+    it "escapes `</style` case-insensitively" do
+      frag = Nokogiri::HTML5.fragment("<style></style>")
+      style = frag.at_css("style")
+      style << Nokogiri::XML::Text.new(%[a { content: "</StYlE><img src=x onerror=alert(1)>" }], frag.document)
+      @s.node!(frag)
+
+      assert_equal(%[<style>a { content: "<\\/StYlE><img src=x onerror=alert(1)>" }</style>], frag.to_html)
+    end
+
+    # Escaping the `/` in `</*` would prevent it from starting a comment, so
+    # CSS that Sanitize saw as a comment would be parsed as rules.
+    it "doesn't break a comment that follows a `<`" do
+      html = %[<style>a { color: red</* } * { background: url(javascript:alert(1)) } */ }</style>]
+      assert_equal(html, @s.fragment(html))
     end
   end
 

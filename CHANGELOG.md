@@ -8,6 +8,8 @@ All notable changes to Sanitize are documented in this file. The format (since v
 
 - When CSS comments are removed (because `:allow_comments` is `false`, or because they're in an at-rule prelude), Sanitize now inserts an empty `/**/` comment between adjacent tokens that would otherwise merge into a different token when serialized. Previously, a value like `u/**/rl(...)` became `url(...)`, which could be used to smuggle disallowed properties and URLs past Sanitize. (GHSA-gvjx-gg7f-4rjq)
 
+- In the contents of a `<style>` element, Sanitize now only escapes `</` as `<\/` when it's followed by `style`. Previously, escaping `</*` kept `/*` from starting a comment, so browsers could parse CSS that Sanitize had treated as a comment. (GHSA-gvjx-gg7f-4rjq)
+
 ## 7.0.3 (2026-12-01)
 
 ### Security

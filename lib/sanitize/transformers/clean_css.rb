@@ -56,7 +56,11 @@ class Sanitize
           if css.strip.empty?
             node.unlink
           else
-            css.gsub!("</", '<\/')
+            # Escape anything that would end the `<style>` element early. Only
+            # `</style` is escaped since escaping the `/` in other contexts
+            # could change how the CSS is parsed, such as by preventing `/*`
+            # from starting a comment in `</*`.
+            css.gsub!(%r{</(?=style)}i, '<\/')
             node << Nokogiri::XML::Text.new(css, node.document)
           end
         end
