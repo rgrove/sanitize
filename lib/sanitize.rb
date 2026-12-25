@@ -194,8 +194,10 @@ class Sanitize
   def preprocess(html)
     html = html.to_s.dup
 
-    unless html.encoding.name == "UTF-8"
-      html.encode!("UTF-8",
+    if html.encoding == Encoding::UTF_8
+      html.scrub! unless html.valid_encoding?
+    else
+      html.encode!(Encoding::UTF_8,
         invalid: :replace,
         undef: :replace)
     end
