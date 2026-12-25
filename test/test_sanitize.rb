@@ -54,6 +54,15 @@ describe "Sanitize" do
         _(@s.document("a#{sample_non_chars}z")).must_equal "<html>az</html>"
       end
 
+      it "should replace invalid UTF-8 byte sequences" do
+        invalid_utf8 = "a\xFFb".b.force_encoding(Encoding::UTF_8)
+        _(@s.document(invalid_utf8)).must_equal "<html>a\uFFFDb</html>"
+        _(invalid_utf8.bytes).must_equal [97, 255, 98]
+
+        frozen_invalid_utf8 = "a\xC3\x28\x01b".b.force_encoding(Encoding::UTF_8).freeze
+        _(@s.document(frozen_invalid_utf8)).must_equal "<html>a\uFFFD(b</html>"
+      end
+
       describe "when html body exceeds Nokogiri::Gumbo::DEFAULT_MAX_TREE_DEPTH" do
         let(:content) do
           content = nest_html_content("<b>foo</b>", Nokogiri::Gumbo::DEFAULT_MAX_TREE_DEPTH)
@@ -114,6 +123,18 @@ describe "Sanitize" do
       it "should strip non-characters" do
         sample_non_chars = "\ufdd0\ufdef\ufffe\uffff\u{1fffe}\u{1ffff}\u{2fffe}\u{2ffff}\u{3fffe}\u{3ffff}\u{4fffe}\u{4ffff}\u{5fffe}\u{5ffff}\u{6fffe}\u{6ffff}\u{7fffe}\u{7ffff}\u{8fffe}\u{8ffff}\u{9fffe}\u{9ffff}\u{afffe}\u{affff}\u{bfffe}\u{bffff}\u{cfffe}\u{cffff}\u{dfffe}\u{dffff}\u{efffe}\u{effff}\u{ffffe}\u{fffff}\u{10fffe}\u{10ffff}"
         _(@s.fragment("a#{sample_non_chars}z")).must_equal "az"
+      end
+
+      it "should replace invalid UTF-8 byte sequences" do
+        invalid_utf8 = "a\xFFb".b.force_encoding(Encoding::UTF_8)
+        _(@s.fragment(invalid_utf8)).must_equal "a\uFFFDb"
+        _(invalid_utf8.bytes).must_equal [97, 255, 98]
+
+        frozen_invalid_utf8 = "a\xC3\x28\x01b".b.force_encoding(Encoding::UTF_8).freeze
+        _(@s.fragment(frozen_invalid_utf8)).must_equal "a\uFFFD(b"
+
+        binary = "a\xFFb".b
+        _(@s.fragment(binary)).must_equal "a\uFFFDb"
       end
 
       describe "when html body exceeds Nokogiri::Gumbo::DEFAULT_MAX_TREE_DEPTH" do
